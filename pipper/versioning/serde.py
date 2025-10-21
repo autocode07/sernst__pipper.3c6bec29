@@ -21,7 +21,7 @@ def explode(version_prefix: str) -> tuple:
 
     parts = remainder.split('.')
     parts.extend(['', ''])
-    sections = parts[:3] + sections
+    sections = sections + parts[:3]
 
     return tuple(sections)
 
