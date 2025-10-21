@@ -17,20 +17,13 @@ REPOSITORY_CONFIGS_PATH = os.path.join(
 
 class Environment:
 
-    def __init__(self, args: dict = None):
+    def __init__(self, args: dict=None):
+        """TODO: Implement this function"""
         self.args = clean_args(args or {})
-
-        repository = load_repository(self.args.get('repository_name'))
-        default_repository = load_repository(None, True)
-        self.repository = repository or default_repository
-
-        self.aws_session = get_session(
-            self.args,
-            repository,
-            default_repository
+        self.repository = load_repository(
+            self.args.get('repository'),
+            allow_default=True
         )
-
-        self.s3_client = self.aws_session.client('s3')  # type: BaseClient
 
     @property
     def quiet(self) -> bool:
