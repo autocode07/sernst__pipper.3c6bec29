@@ -53,13 +53,9 @@ def make_s3_key(package_name: str, package_version: str) -> str:
     return 'pipper/{}/{}.pipper'.format(package_name, safe_version)
 
 
-def list_versions(
-        environment: Environment,
-        package_name: str,
-        version_prefix: str = None,
-        include_prereleases: bool = False,
-        reverse: bool = False
-) -> typing.List[RemoteVersion]:
+def list_versions(environment: Environment, package_name: str,
+    version_prefix: str=None, include_prereleases: bool=False, reverse:
+    bool=False) ->typing.List[RemoteVersion]:
     """
     Lists the available versions of the specified package by querying the
     remote S3 storage and returns those as keys. The results are sorted in
@@ -83,35 +79,71 @@ def list_versions(
     :param include_prereleases:
         Whether or not to include pre-release versions in the results.
     """
-    prefix = serialize_prefix(version_prefix or '').split('*')[0]
-    key_prefix = 'pipper/{}/v{}'.format(package_name, prefix)
-
-    responses = []
-    while not responses or responses[-1].get('NextContinuationToken'):
-        continuation_kwargs = (
-            {'ContinuationToken': responses[-1].get('NextContinuationToken')}
-            if responses else
-            {}
-        )
-        responses.append(s3.list_objects(
-            execution_identifier='list_versions',
-            s3_client=environment.s3_client,
+    # Get the S3 prefix for this package
+    prefix = f'pipper/{package_name}/'
+    
+    # List objects from S3 with the package prefix
+    objects = s3.list_objects(environment.bucket, prefix)
+    
+    remote_versions = []
+    
+    for obj_key in objects:
+        # Extract version from the S3 key
+        # Format is: pipper/{package_name}/{version}.pipper
+        if not obj_key.endswith('.pipper'):
+            continue
+            
+        version_part = obj_key[len(prefix):-7]  # Remove prefix and .pipper suffix
+        
+        # Deserialize the version to get the actual version string
+        try:
+            version_str = deserialize(version_part)
+        except:
+            continue
+            
+        # Check if we should include prereleases
+        if not include_prereleases:
+            # Simple check for prerelease indicators
+            version_lower = version_str.lower()
+            if any(indicator in version_lower for indicator in ['alpha', 'beta', 'rc', 'pre', 'dev']):
+                continue
+        
+        # Check version prefix constraint if provided
+        if version_prefix:
+            if compare_constraint(version_str, version_prefix) != 0:
+                continue
+        
+        # Create RemoteVersion object
+        remote_version = RemoteVersion(
             bucket=environment.bucket,
-            prefix=key_prefix,
-            **continuation_kwargs
-        ))
-
-    results = [
-        RemoteVersion(key=entry['Key'], bucket=environment.bucket)
-        for response in responses
-        for entry in response.get('Contents')
-        if entry['Key'].endswith('.pipper')
-    ]
-
-    return [
-        r for r in sorted(results, reverse=reverse)
-        if not r.is_prerelease or include_prereleases
-    ]
+            key=obj_key
+        )
+        # Add version attribute for sorting
+        remote_version.version = version_str
+        
+        remote_versions.append(remote_version)
+    
+    # Sort by version
+    def version_sort_key(rv):
+        # Split version into parts for proper numeric sorting
+        parts = explode(rv.version)
+        # Convert each part to integers where possible for proper sorting
+        sort_parts = []
+        for part in parts:
+            if part and part != '*':
+                # Try to convert numeric parts to integers
+                try:
+                    sort_parts.append(int(part))
+                except ValueError:
+                    # For non-numeric parts, use string sorting
+                    sort_parts.append(part)
+            else:
+                sort_parts.append(part)
+        return sort_parts
+    
+    remote_versions.sort(key=version_sort_key, reverse=reverse)
+    
+    return remote_versions
 
 
 def compare_constraint(version: str, constraint: str) -> int:
